@@ -1,0 +1,20 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./... && go vet -tags e2e ./test/...
+      - name: envtest
+        run: |
+          export KUBEBUILDER_ASSETS="$(go run sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.18 use 1.30.0 -p path)"
+          go test ./... -race -coverprofile=cover.out
+          go tool cover -func=cover.out | tail -1

@@ -53,8 +53,8 @@ run: manifests generate fmt vet ## Run the controller locally against your curre
 	ENABLE_WEBHOOKS=false go run ./cmd/main.go
 
 .PHONY: docker-build
-docker-build: ## Build the operator container image.
-	docker build -t $(IMG) .
+docker-build: ## Build the operator container image (RACE=1 for a race-detector build).
+	docker build -t $(IMG) $(if $(filter 1,$(RACE)),--build-arg RACE=1 --build-arg BASE=gcr.io/distroless/base-debian12:nonroot) .
 
 .PHONY: docker-push
 docker-push: ## Push the operator container image.
@@ -108,3 +108,7 @@ demo: kind-create kind-gpus cert-manager kind-load helm-install sample ## One-sh
 .PHONY: preemption-demo
 preemption-demo: ## Show a high-priority workload preempting a low-priority one for GPUs.
 	bash hack/preemption-demo.sh
+
+.PHONY: test-e2e
+test-e2e: ## Run the 24-scenario e2e suite against the current cluster (after make demo RACE=1).
+	go test -tags e2e ./test/e2e/ -v -timeout 30m -ginkgo.v

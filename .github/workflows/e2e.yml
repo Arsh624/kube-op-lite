@@ -1,0 +1,33 @@
+name: e2e
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: kube-op-lite
+      - name: Fake GPUs + cert-manager
+        run: make kind-gpus cert-manager
+      - name: Build race-enabled operator and install with Helm
+        run: make kind-load helm-install RACE=1
+      - name: 24-scenario e2e suite
+        run: make test-e2e
+      - name: Operator logs
+        if: always()
+        run: kubectl logs -n kube-op-lite-system deploy/kube-op-lite-kube-op-lite --tail=-1 > operator.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: operator-log
+          path: operator.log

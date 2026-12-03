@@ -25,7 +25,7 @@ jobs:
         run: make test-e2e
       - name: Operator logs
         if: always()
-        run: kubectl logs -n kube-op-lite-system deploy/kube-op-lite-kube-op-lite --tail=-1 > operator.log || true
+        run: kubectl logs -n kube-op-lite-system deploy/kube-op-lite-kube-op-lite-controller-manager --tail=-1 > operator.log || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

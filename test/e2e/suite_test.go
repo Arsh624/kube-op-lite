@@ -39,7 +39,7 @@ const (
 	poll        = 250 * time.Millisecond
 
 	operatorNS     = "kube-op-lite-system"
-	operatorDeploy = "deploy/kube-op-lite-kube-op-lite"
+	operatorDeploy = "deploy/kube-op-lite-kube-op-lite-controller-manager"
 )
 
 var (

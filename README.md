@@ -104,6 +104,22 @@ device plugin registers, so the scheduler does the real accounting.
    evicts a low-priority pod and `inference-high` goes `Running`.
 3. `training-low` drops to `Pending` with `GpuUnschedulable=True` until GPUs free up.
 
+## End-to-end tests
+
+`make test-e2e` runs 24 scenarios against a real Kind cluster with the Helm-installed
+operator built with Go's race detector. CI runs it on every push
+([e2e.yml](.github/workflows/e2e.yml)).
+
+| Area | Scenarios |
+|------|-----------|
+| Lifecycle (6) | provision, Service endpoints, scale up, scale down, image upgrade, drain + garbage collection |
+| Drift correction (6) | deleted Deployment, deleted Service, edited replicas, edited image, removed labels, edited Service port |
+| Self-healing (3) | one GPU pod fails, every GPU pod fails, repeated failures |
+| Admission (4) | >8 GPUs, 0 replicas and empty image rejected; missing priority defaulted |
+| GPU scheduling (5) | `nvidia.com/gpu` + PriorityClass, `GpuUnschedulable`, preemption, recovery after preemption, 10-workload concurrent burst |
+
+The suite fails if the operator logs a single `WARNING: DATA RACE`.
+
 ## Metrics
 
 Exposed on the manager's `/metrics` endpoint alongside controller-runtime's built-ins:

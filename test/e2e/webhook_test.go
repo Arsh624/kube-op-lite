@@ -6,6 +6,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	appsv1 "k8s.io/api/apps/v1"
+
 	gpuv1alpha1 "github.com/Arsh624/kube-op-lite/api/v1alpha1"
 )
 
@@ -27,8 +29,10 @@ var _ = Describe("Admission", func() {
 	It("defaults a missing priority to medium", func() {
 		create("adm-default", 1, 0, "")
 		Expect(get("adm-default").Spec.Priority).To(Equal(gpuv1alpha1.PriorityMedium))
-		Eventually(func() string {
-			return deployment("adm-default").Spec.Template.Spec.PriorityClassName
-		}).Should(Equal("kube-op-lite-medium"))
+		Eventually(func(g Gomega) {
+			dep := &appsv1.Deployment{}
+			g.Expect(k8s.Get(ctx, key("adm-default"), dep)).To(Succeed())
+			g.Expect(dep.Spec.Template.Spec.PriorityClassName).To(Equal("kube-op-lite-medium"))
+		}).Should(Succeed())
 	})
 })

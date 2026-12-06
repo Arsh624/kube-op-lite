@@ -1,5 +1,8 @@
 # Kube-Op-Lite
 
+[![ci](https://github.com/Arsh624/kube-op-lite/actions/workflows/ci.yml/badge.svg)](https://github.com/Arsh624/kube-op-lite/actions/workflows/ci.yml)
+[![e2e](https://github.com/Arsh624/kube-op-lite/actions/workflows/e2e.yml/badge.svg)](https://github.com/Arsh624/kube-op-lite/actions/workflows/e2e.yml)
+
 A lightweight Kubernetes **operator** written in Go that manages a custom resource
 called `GpuWorkload`. Creating a `GpuWorkload` causes a controller to reconcile it
 into real Kubernetes **Deployments** and **Services**, track its lifecycle through

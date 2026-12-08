@@ -289,6 +289,7 @@ helm upgrade --install kube-op-lite charts/kube-op-lite \
 | Packaged via Helm charts for repeatable deployment | `charts/kube-op-lite/` |
 | Cluster lifecycle automation (provision, drain, upgrade) | reconcile + finalizer |
 | GPU-aware scheduling with priority preemption | `gpuResources`, `ensurePriorityClass`, `make preemption-demo` |
+| End-to-end validation on Kind (24 scenarios, race detector) | `test/e2e/`, `make test-e2e` |
 | Operator observability (Prometheus metrics) | `internal/controller/metrics.go` |
 | Validated on a local Kind/Minikube cluster | `make demo` |
 
@@ -313,6 +314,8 @@ project, the way I'd use any strong tool: I decide what gets built, it speeds up
 - Code review that surfaced real bugs, which I then had fixed and covered by tests:
   a self-triggered reconcile loop from status writes, a drain that never actually
   scaled down, and envtest specs leaking finalized objects between runs.
+- A 24-scenario Kind e2e suite whose first CI run caught two harness bugs
+  (wrong operator Deployment name, a lookup that didn't retry), fixed in follow-ups.
 - Running the build and test loop until `go vet` and all envtest specs passed.
 
 How I worked with it: break the work into small, checkable steps, ask for options with

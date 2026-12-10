@@ -29,6 +29,7 @@ spec:
         - /manager
         args:
         - --leader-elect={{ .Values.leaderElection }}
+        - --max-concurrent-reconciles={{ .Values.maxConcurrentReconciles }}
         - --health-probe-bind-address=:8081
         - --metrics-bind-address=:8080
         env:

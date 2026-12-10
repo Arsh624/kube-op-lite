@@ -31,3 +31,6 @@ serviceAccount:
 nodeSelector: {}
 tolerations: []
 affinity: {}
+
+# Workloads reconciled in parallel by the controller.
+maxConcurrentReconciles: 4

@@ -19,6 +19,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	crcontroller "sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -61,6 +62,9 @@ var priorityValues = map[gpuv1alpha1.Priority]int32{
 type GpuWorkloadReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
+
+	// MaxConcurrentReconciles is how many workloads reconcile in parallel (0 means 1).
+	MaxConcurrentReconciles int
 }
 
 // +kubebuilder:rbac:groups=gpu.kube-op-lite.io,resources=gpuworkloads,verbs=get;list;watch;create;update;patch;delete
@@ -387,5 +391,6 @@ func (r *GpuWorkloadReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&gpuv1alpha1.GpuWorkload{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Service{}).
+		WithOptions(crcontroller.Options{MaxConcurrentReconciles: r.MaxConcurrentReconciles}).
 		Complete(r)
 }

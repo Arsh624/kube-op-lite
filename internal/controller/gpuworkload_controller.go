@@ -43,6 +43,9 @@ const (
 	// Requesting it makes the scheduler place pods only where GPUs are free.
 	gpuResource corev1.ResourceName = "nvidia.com/gpu"
 
+	// fieldOwner is the server-side apply manager name for fields we own.
+	fieldOwner = "kube-op-lite"
+
 	condAvailable     = "Available"
 	condUnschedulable = "GpuUnschedulable"
 
@@ -110,19 +113,17 @@ func (r *GpuWorkloadReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	if err := r.ensurePriorityClass(ctx, wl.Spec.Priority); err != nil {
 		return ctrl.Result{}, fmt.Errorf("ensuring priority class: %w", err)
 	}
-	if err := r.reconcileDeployment(ctx, &wl); err != nil {
+	dep, err := r.reconcileDeployment(ctx, &wl)
+	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("reconciling deployment: %w", err)
 	}
 	if err := r.reconcileService(ctx, &wl); err != nil {
 		return ctrl.Result{}, fmt.Errorf("reconciling service: %w", err)
 	}
 
-	// 5. Read actual state back and update status.
-	var dep appsv1.Deployment
-	if err := r.Get(ctx, types.NamespacedName{Name: wl.Name, Namespace: wl.Namespace}, &dep); err != nil {
-		return ctrl.Result{}, err
-	}
-	converged, err := r.updateStatus(ctx, &wl, &dep)
+	// 5. Update status from the Deployment the API server just returned. Re-reading
+	// it from the cache could miss a Deployment created a moment ago.
+	converged, err := r.updateStatus(ctx, &wl, dep)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -153,9 +154,10 @@ func (r *GpuWorkloadReconciler) reconcileDelete(ctx context.Context, wl *gpuv1al
 	if err == nil && (dep.Spec.Replicas == nil || *dep.Spec.Replicas != 0 || dep.Status.Replicas != 0) {
 		if dep.Spec.Replicas == nil || *dep.Spec.Replicas != 0 {
 			logger.Info("draining workload", "name", wl.Name)
+			base := dep.DeepCopy()
 			zero := int32(0)
 			dep.Spec.Replicas = &zero
-			if err := r.Update(ctx, &dep); err != nil {
+			if err := r.Patch(ctx, &dep, client.MergeFrom(base)); err != nil {
 				return ctrl.Result{}, err
 			}
 		}
@@ -218,47 +220,50 @@ func priorityClassName(p gpuv1alpha1.Priority) string {
 	return "kube-op-lite-" + string(p)
 }
 
-// reconcileDeployment creates or updates the child Deployment to match the spec.
-func (r *GpuWorkloadReconciler) reconcileDeployment(ctx context.Context, wl *gpuv1alpha1.GpuWorkload) error {
-	dep := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: wl.Name, Namespace: wl.Namespace},
+// reconcileDeployment server-side applies the child Deployment and returns the
+// server's copy. Apply sends only the fields we own and carries no
+// resourceVersion, so it cannot conflict with the Deployment controller's own
+// writes the way a read-modify-write Update from the cache does.
+func (r *GpuWorkloadReconciler) reconcileDeployment(ctx context.Context, wl *gpuv1alpha1.GpuWorkload) (*appsv1.Deployment, error) {
+	replicas := wl.Spec.Replicas
+	podLabels := map[string]string{
+		labelWorkload:  wl.Name,
+		labelManagedBy: "kube-op-lite",
+		labelGpuCount:  fmt.Sprintf("%d", wl.Spec.GpuCount),
 	}
-
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
-		replicas := wl.Spec.Replicas
-		selector := map[string]string{labelWorkload: wl.Name}
-		podLabels := map[string]string{
-			labelWorkload:  wl.Name,
-			labelManagedBy: "kube-op-lite",
-			labelGpuCount:  fmt.Sprintf("%d", wl.Spec.GpuCount),
-		}
-		podAnnotations := map[string]string{
-			annPriority: string(wl.Spec.Priority),
-			annGpuCount: fmt.Sprintf("%d", wl.Spec.GpuCount),
-		}
-
-		dep.Labels = podLabels
-		dep.Spec.Replicas = &replicas
-		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: selector}
-		dep.Spec.Template = corev1.PodTemplateSpec{
-			ObjectMeta: metav1.ObjectMeta{
-				Labels:      podLabels,
-				Annotations: podAnnotations,
+	dep := &appsv1.Deployment{
+		TypeMeta:   metav1.TypeMeta{APIVersion: "apps/v1", Kind: "Deployment"},
+		ObjectMeta: metav1.ObjectMeta{Name: wl.Name, Namespace: wl.Namespace, Labels: podLabels},
+		Spec: appsv1.DeploymentSpec{
+			Replicas: &replicas,
+			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{labelWorkload: wl.Name}},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{
+					Labels: podLabels,
+					Annotations: map[string]string{
+						annPriority: string(wl.Spec.Priority),
+						annGpuCount: fmt.Sprintf("%d", wl.Spec.GpuCount),
+					},
+				},
+				Spec: corev1.PodSpec{
+					PriorityClassName: priorityClassName(wl.Spec.Priority),
+					Containers: []corev1.Container{{
+						Name:      "workload",
+						Image:     wl.Spec.Image,
+						Resources: gpuResources(wl.Spec.GpuCount),
+					}},
+				},
 			},
-			Spec: corev1.PodSpec{
-				PriorityClassName: priorityClassName(wl.Spec.Priority),
-				Containers: []corev1.Container{{
-					Name:      "workload",
-					Image:     wl.Spec.Image,
-					Resources: gpuResources(wl.Spec.GpuCount),
-				}},
-			},
-		}
-
-		// Owner reference: deleting the GpuWorkload cascades to this Deployment.
-		return controllerutil.SetControllerReference(wl, dep, r.Scheme)
-	})
-	return err
+		},
+	}
+	// Owner reference: deleting the GpuWorkload cascades to this Deployment.
+	if err := controllerutil.SetControllerReference(wl, dep, r.Scheme); err != nil {
+		return nil, err
+	}
+	if err := r.Patch(ctx, dep, client.Apply, client.FieldOwner(fieldOwner), client.ForceOwnership); err != nil {
+		return nil, err
+	}
+	return dep, nil
 }
 
 // gpuResources requests real nvidia.com/gpu units so the scheduler enforces node

@@ -76,6 +76,16 @@ var _ = AfterSuite(func() {
 	}
 	logs, err := exec.Command("kubectl", "logs", "-n", operatorNS, operatorDeploy, "--tail=-1").CombinedOutput()
 	Expect(err).NotTo(HaveOccurred(), string(logs))
+	// Optimistic-concurrency conflicts are reconcile races that lost a write;
+	// they are retried, but each one is a code path worth knowing about.
+	out := fmt.Sprintf("\n| operator log | count |\n|---|---|\n| reconciler errors | %d |\n| update conflicts | %d |\n| data races | %d |\n",
+		strings.Count(string(logs), "Reconciler error"),
+		strings.Count(string(logs), "the object has been modified"),
+		strings.Count(string(logs), "WARNING: DATA RACE"))
+	fmt.Fprint(GinkgoWriter, out)
+	if f := os.Getenv("GITHUB_STEP_SUMMARY"); f != "" {
+		_ = os.WriteFile(f, []byte(report+out), 0o644)
+	}
 	Expect(strings.Count(string(logs), "WARNING: DATA RACE")).To(BeZero(), "operator reported data races")
 })
 

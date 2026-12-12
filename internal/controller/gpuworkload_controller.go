@@ -184,10 +184,11 @@ func (r *GpuWorkloadReconciler) setPhase(ctx context.Context, wl *gpuv1alpha1.Gp
 	if wl.Status.Phase == phase {
 		return nil
 	}
+	base := wl.DeepCopy()
 	wl.Status.Phase = phase
 	now := metav1.Now()
 	wl.Status.LastReconcileTime = &now
-	return r.Status().Update(ctx, wl)
+	return r.patchStatus(ctx, wl, base)
 }
 
 // ensurePriorityClass creates the cluster-scoped PriorityClass backing a
@@ -329,7 +330,8 @@ func (r *GpuWorkloadReconciler) updateStatus(ctx context.Context, wl *gpuv1alpha
 		return false, err
 	}
 
-	old := wl.Status.DeepCopy()
+	base := wl.DeepCopy()
+	old := &base.Status
 	phase := gpuv1alpha1.PhaseProvisioning
 	switch {
 	case converged:
@@ -384,7 +386,15 @@ func (r *GpuWorkloadReconciler) updateStatus(ctx context.Context, wl *gpuv1alpha
 	}
 	now := metav1.Now()
 	wl.Status.LastReconcileTime = &now
-	return converged, r.Status().Update(ctx, wl)
+	return converged, r.patchStatus(ctx, wl, base)
+}
+
+// patchStatus sends only the status fields that changed. A full Update carries
+// the resourceVersion we read, so any spec edit or parallel write in between
+// made it fail with a conflict. NotFound means a parallel worker already
+// finished deleting the object, so there is nothing left to report on.
+func (r *GpuWorkloadReconciler) patchStatus(ctx context.Context, wl, base *gpuv1alpha1.GpuWorkload) error {
+	return client.IgnoreNotFound(r.Status().Patch(ctx, wl, client.MergeFrom(base)))
 }
 
 // SetupWithManager registers the controller and tells it to watch the child

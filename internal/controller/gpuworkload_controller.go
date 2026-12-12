@@ -102,7 +102,8 @@ func (r *GpuWorkloadReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	if !controllerutil.ContainsFinalizer(&wl, finalizerName) {
 		controllerutil.AddFinalizer(&wl, finalizerName)
 		if err := r.Update(ctx, &wl); err != nil {
-			return ctrl.Result{}, err
+			// NotFound: the cache was stale and the object is already gone.
+			return ctrl.Result{}, client.IgnoreNotFound(err)
 		}
 		// Adding a finalizer does not bump generation, so the predicate filters
 		// out the resulting event. Carry on in this pass instead of waiting.
@@ -174,7 +175,8 @@ func (r *GpuWorkloadReconciler) reconcileDelete(ctx context.Context, wl *gpuv1al
 	gpusAllocated.DeleteLabelValues(wl.Namespace, wl.Name, string(wl.Spec.Priority))
 	controllerutil.RemoveFinalizer(wl, finalizerName)
 	if err := r.Update(ctx, wl); err != nil {
-		return ctrl.Result{}, err
+		// NotFound: a stale cache replayed a deletion that already finished.
+		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	return ctrl.Result{}, nil
 }

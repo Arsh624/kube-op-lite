@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -12,6 +13,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	gpuv1alpha1 "github.com/Arsh624/kube-op-lite/api/v1alpha1"
 )
@@ -233,6 +235,14 @@ var _ = Describe("GpuWorkload controller", func() {
 		Expect(got.Annotations).To(HaveKeyWithValue("deployment.kubernetes.io/revision", "7"))
 	})
 
+	It("survives two workers creating the same PriorityClass (race: concurrent create from a stale cache)", func() {
+		// Both workers' caches say the class is missing, so both try to create it.
+		r := &GpuWorkloadReconciler{Client: staleGetClient{k8sClient}, Scheme: k8sClient.Scheme()}
+		Expect(r.ensurePriorityClass(ctx, gpuv1alpha1.PriorityLow)).To(Succeed())
+		Expect(r.ensurePriorityClass(ctx, gpuv1alpha1.PriorityLow)).To(Succeed()) // hits AlreadyExists
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: "kube-op-lite-low"}, &schedulingv1.PriorityClass{})).To(Succeed())
+	})
+
 	It("rejects an unknown object lookup cleanly", func() {
 		r := &GpuWorkloadReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
 		_, err := r.Reconcile(ctx, ctrlRequest(types.NamespacedName{Name: "nope", Namespace: namespace}))
@@ -240,3 +250,11 @@ var _ = Describe("GpuWorkload controller", func() {
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, types.NamespacedName{Name: "nope", Namespace: namespace}, &gpuv1alpha1.GpuWorkload{}))).To(BeTrue())
 	})
 })
+
+// staleGetClient reports every object as missing, like an informer cache that
+// has not seen a write another worker just made.
+type staleGetClient struct{ client.Client }
+
+func (staleGetClient) Get(_ context.Context, key client.ObjectKey, obj client.Object, _ ...client.GetOption) error {
+	return apierrors.NewNotFound(schedulingv1.Resource("priorityclasses"), key.Name)
+}

@@ -135,6 +135,29 @@ fault until the GpuWorkload's own status reports `Running` with every replica ba
 | Deleted Deployment | 1.02 s |
 | One GPU pod / every GPU pod killed | 2.04 s |
 
+## Concurrency stress and the races it found
+
+The controller runs 4 reconcile workers (`--max-concurrent-reconciles`). Five more e2e
+specs (`Label("stress")`) push it into overlapping reconciles: 50 workloads created and
+deleted at once, replica edits during reconciles, deletes mid-provisioning, and
+equal-priority workloads racing for the same GPUs. The suite also counts reconciler
+errors and update conflicts in the operator log.
+
+The first stress run passed every assertion but logged 119 reconciler errors. They
+traced to four races, and fixing those exposed a fifth:
+
+| Race | Errors logged | Fix |
+|------|---------------|-----|
+| Deployment `Update` from the cache vs the Deployment controller's own writes | 61 | server-side apply (no resourceVersion to lose) |
+| GpuWorkload status `Update` vs a concurrent spec edit | 47 | merge-patch only the status fields that changed |
+| Status write to a workload a parallel pass already deleted | 10 | treat NotFound as done |
+| Re-reading a just-created Deployment from a lagging cache | 1 | use the object the apply returned |
+| Finalizer add/remove replayed from a stale cache | 8 | treat NotFound as done |
+
+After the fixes: **29/29 specs, 0 reconciler errors, 0 update conflicts, 0 data races**
+(race-detector build), and 50 simultaneous workloads reach `Running` in 11.8 s. The first
+three races also have envtest regression specs in `internal/controller`.
+
 ## Metrics
 
 Exposed on the manager's `/metrics` endpoint alongside controller-runtime's built-ins:

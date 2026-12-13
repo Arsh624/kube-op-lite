@@ -185,6 +185,54 @@ var _ = Describe("GpuWorkload controller", func() {
 		Expect(after.ResourceVersion).To(Equal(before.ResourceVersion))
 	})
 
+	It("writes status from a stale copy without conflicting (race: status vs spec edit)", func() {
+		wl := &gpuv1alpha1.GpuWorkload{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+			Spec:       gpuv1alpha1.GpuWorkloadSpec{Replicas: 1, Image: "nginx:1.27", Priority: gpuv1alpha1.PriorityLow},
+		}
+		Expect(k8sClient.Create(ctx, wl)).To(Succeed())
+		reconcileOnce()
+
+		stale := &gpuv1alpha1.GpuWorkload{}
+		Expect(k8sClient.Get(ctx, key, stale)).To(Succeed())
+		fresh := stale.DeepCopy()
+		fresh.Spec.Replicas = 2
+		Expect(k8sClient.Update(ctx, fresh)).To(Succeed()) // bumps resourceVersion
+
+		r := &GpuWorkloadReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+		base := stale.DeepCopy()
+		stale.Status.Phase = gpuv1alpha1.PhaseProvisioning
+		Expect(r.patchStatus(ctx, stale, base)).To(Succeed())
+	})
+
+	It("ignores status writes for a workload that is already gone (race: stale cache after delete)", func() {
+		r := &GpuWorkloadReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+		ghost := &gpuv1alpha1.GpuWorkload{ObjectMeta: metav1.ObjectMeta{Name: "ghost", Namespace: namespace}}
+		base := ghost.DeepCopy()
+		ghost.Status.Phase = gpuv1alpha1.PhaseRunning
+		Expect(r.patchStatus(ctx, ghost, base)).To(Succeed())
+	})
+
+	It("applies the Deployment over a concurrent foreign edit (race: Deployment vs deployment controller)", func() {
+		wl := &gpuv1alpha1.GpuWorkload{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+			Spec:       gpuv1alpha1.GpuWorkloadSpec{Replicas: 2, Image: "nginx:1.27", Priority: gpuv1alpha1.PriorityLow},
+		}
+		Expect(k8sClient.Create(ctx, wl)).To(Succeed())
+		reconcileOnce()
+
+		dep := &appsv1.Deployment{}
+		Expect(k8sClient.Get(ctx, key, dep)).To(Succeed())
+		dep.Annotations = map[string]string{"deployment.kubernetes.io/revision": "7"}
+		Expect(k8sClient.Update(ctx, dep)).To(Succeed()) // another writer moved resourceVersion
+
+		r := &GpuWorkloadReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+		got, err := r.reconcileDeployment(ctx, wl)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(*got.Spec.Replicas).To(Equal(int32(2)))
+		Expect(got.Annotations).To(HaveKeyWithValue("deployment.kubernetes.io/revision", "7"))
+	})
+
 	It("rejects an unknown object lookup cleanly", func() {
 		r := &GpuWorkloadReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
 		_, err := r.Reconcile(ctx, ctrlRequest(types.NamespacedName{Name: "nope", Namespace: namespace}))

@@ -135,7 +135,7 @@ fault until the GpuWorkload's own status reports `Running` with every replica ba
 | Deleted Deployment | 1.02 s |
 | One GPU pod / every GPU pod killed | 2.04 s |
 
-## Concurrency stress and the races it found
+## Concurrency stress: six reconcile races, all covered by tests
 
 The controller runs 4 reconcile workers (`--max-concurrent-reconciles`). Five more e2e
 specs (`Label("stress")`) push it into overlapping reconciles: 50 workloads created and
@@ -144,7 +144,8 @@ equal-priority workloads racing for the same GPUs. The suite also counts reconci
 errors and update conflicts in the operator log.
 
 The first stress run passed every assertion but logged 119 reconciler errors. They
-traced to four races, and fixing those exposed a fifth:
+traced to four races, and fixing those exposed a fifth. A sixth, concurrent PriorityClass
+creation, was handled in the original design and is now reproduced on purpose:
 
 | Race | Errors logged | Fix |
 |------|---------------|-----|
@@ -153,10 +154,12 @@ traced to four races, and fixing those exposed a fifth:
 | Status write to a workload a parallel pass already deleted | 10 | treat NotFound as done |
 | Re-reading a just-created Deployment from a lagging cache | 1 | use the object the apply returned |
 | Finalizer add/remove replayed from a stale cache | 8 | treat NotFound as done |
+| Two workers creating the same PriorityClass, both trusting a stale cache | 0 (guarded by design) | treat AlreadyExists as done |
 
 After the fixes: **29/29 specs, 0 reconciler errors, 0 update conflicts, 0 data races**
-(race-detector build), and 50 simultaneous workloads reach `Running` in 11.8 s. The first
-three races also have envtest regression specs in `internal/controller`.
+(race-detector build), and 50 simultaneous workloads reach `Running` in 11.8 s. Races 1–3
+and 6 also have envtest regression specs in `internal/controller`; race 6 uses a client
+whose cache always says "missing", so both workers really do race to create.
 
 ## Metrics
 
@@ -313,7 +316,7 @@ helm upgrade --install kube-op-lite charts/kube-op-lite \
 | Cluster lifecycle automation (provision, drain, upgrade) | reconcile + finalizer |
 | GPU-aware scheduling with priority preemption | `gpuResources`, `ensurePriorityClass`, `make preemption-demo` |
 | End-to-end validation on Kind (24 scenarios, race detector) | `test/e2e/`, `make test-e2e` |
-| Concurrent reconciles: 5 races found under stress and fixed | `test/e2e/stress_test.go`, `reconcileDeployment`, `patchStatus` |
+| Concurrent reconciles: 6 races covered by tests (5 found under stress and fixed) | `test/e2e/stress_test.go`, `reconcileDeployment`, `patchStatus` |
 | Operator observability (Prometheus metrics) | `internal/controller/metrics.go` |
 | Validated on a local Kind/Minikube cluster | `make demo` |
 
